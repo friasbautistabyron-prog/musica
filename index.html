@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0b12">
+<title>Mi Música</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://w3.org' viewBox='0 0 512 512'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%237c3aed'/%3E%3Cstop offset='1' stop-color='%232563eb'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='512' height='512' fill='url(%23g)'/%3E%3Cellipse cx='215' cy='320' rx='48' ry='38' fill='white'/%3E%3Crect x='252' y='150' width='18' height='170' fill='white'/%3E%3Cpath d='M270 150c52 12 90 40 76 100c-14-34-40-48-76-52z' fill='white'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg style="display:none" aria-hidden="true">
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></symbol>
+  <symbol id="i-prev" viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></symbol>
+  <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M10.59 9.17L5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M15 6H3v2h12V6zm0 4H3v2h12v-2zM3 16h8v-2H3v2zM17 6v8.18c-.31-.11-.65-.18-1-.18-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3V8h3V6h-5z"/></symbol>
+  <symbol id="i-add" viewBox="0 0 24 24"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-1 9h-4v4h-2v-4H9V9h4V5h2v4h4v2z"/></symbol>
+</svg>
+<div id="bgStack"></div>
+<div class="shade"></div>
+<main class="app">
+  <header class="top">
+    <h1>Mi Música</h1>
+    <span id="count" class="count">0 canciones</span>
+  </header>
+  <label class="pick" for="fileInput">
+    <svg class="ico"><use href="#i-add"/></svg>
+    <span>Elegir canciones</span>
+  </label>
+  <input type="file" id="fileInput" multiple accept="audio/*" hidden>
+  <section class="card player">
+    <div class="cover-wrap" id="coverWrap"><img id="cover" alt="Carátula"></div>
+    <div class="meta">
+      <h2 id="title">Nada sonando</h2>
+      <p id="artist">Elige canciones para empezar</p>
+      <p id="album" class="alb"></p>
+    </div>
+    <canvas id="viz"></canvas>
+    <div class="progress">
+      <span id="cur">0:00</span>
+      <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Progreso">
+      <span id="dur">0:00</span>
+    </div>
+    <div class="controls">
+      <button id="shuffleBtn" class="ctl" aria-label="Aleatorio" aria-pressed="false"><svg class="ico"><use href="#i-shuffle"/></svg></button>
+      <button id="prevBtn" class="ctl" aria-label="Anterior"><svg class="ico"><use href="#i-prev"/></svg></button>
+      <button id="playBtn" class="ctl main" aria-label="Reproducir o pausar"><svg class="ico"><use href="#i-play"/></svg></button>
+      <button id="nextBtn" class="ctl" aria-label="Siguiente"><svg class="ico"><use href="#i-next"/></svg></button>
+      <button id="queueBtn" class="ctl" aria-label="Cola"><svg class="ico"><use href="#i-list"/></svg></button>
+    </div>
+  </section>
+</main>
+<div id="backdrop"></div>
+<aside id="sheet" aria-label="Cola de reproducción">
+  <div class="grab"></div>
+  <div class="sheet-head">
+    <h3>Cola de reproducción</h3>
+    <button id="closeQueue">Cerrar</button>
+  </div>
+  <ul id="list"></ul>
+</aside>
+<audio id="audio" preload="metadata"></audio>
+<script src="https://cloudflare.com" crossorigin="anonymous"></script>
+<script src="app.js"></script>
+</body>
+</html>
