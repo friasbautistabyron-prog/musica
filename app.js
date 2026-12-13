@@ -20,10 +20,46 @@ const DEFAULT_COVER = 'data:image/svg+xml;utf8,' + encodeURIComponent(
   '<ellipse cx="165" cy="262" rx="40" ry="30" fill="#fff"/><rect x="198" y="112" width="14" height="150" fill="#fff"/>' +
   '<path d="M212 112c42 10 72 32 60 82c-12-28-34-38-60-42z" fill="#fff"/></svg>');
 
+const PALETTES = {
+  violeta: { h: 262, s: 70, c: 'hsl(262 70% 62%)' },
+  azul:    { h: 215, s: 75, c: 'hsl(215 75% 58%)' },
+  verde:   { h: 150, s: 60, c: 'hsl(150 60% 45%)' },
+  rosa:    { h: 330, s: 75, c: 'hsl(330 75% 62%)' },
+  naranja: { h: 25,  s: 85, c: 'hsl(25 85% 55%)' },
+  rojo:    { h: 2,   s: 75, c: 'hsl(2 75% 55%)' }
+};
+
 const tracks = [];
 let current = -1, shuffle = false, seeking = false;
 let history = [], playedSet = new Set(), errorStreak = 0, themeToken = 0;
 let accentCss = '#a78bfa', accent2Css = '#f472b6';
+let themeMode = 'auto';
+try { themeMode = localStorage.getItem('mm-theme') || 'auto'; } catch (e) {}
+if (themeMode !== 'auto' && !PALETTES[themeMode]) themeMode = 'auto';
+
+/* ---------- estilos extra (se agregan desde aquí) ---------- */
+(function addExtraCss() {
+  const st = document.createElement('style');
+  st.textContent = `
+  .themes{display:flex;gap:10px;align-items:center;overflow-x:auto;padding:2px 2px 4px}
+  .theme-auto{flex:none;height:36px;padding:0 14px;border-radius:999px;background:var(--glass);
+    border:1px solid var(--glass-border);font-size:.85rem;font-weight:600;color:var(--text)}
+  .theme-auto.on{background:var(--accent);color:#0b0b12;border-color:transparent}
+  .theme-dot{flex:none;width:36px;height:36px;border-radius:50%;border:2px solid rgba(255,255,255,.25)}
+  .theme-dot.on{border-color:#fff;box-shadow:0 0 0 3px rgba(255,255,255,.28)}
+  .head-actions{display:flex;align-items:center;gap:4px}
+  .sheet-head .clear-btn{color:#ff8a8a}
+  .item .info{flex:1}
+  .item .del{margin-left:auto;flex:none;width:38px;height:38px;border-radius:50%;color:var(--muted);font-size:1.1rem}
+  .item .del:active{background:rgba(255,255,255,.14)}
+  #toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 24px);
+    transform:translate(-50%,20px);background:rgba(30,30,42,.96);color:#fff;padding:12px 18px;
+    border-radius:999px;font-size:.9rem;opacity:0;pointer-events:none;transition:.3s;z-index:30;
+    max-width:90%;text-align:center}
+  #toast.show{opacity:1;transform:translate(-50%,0)}
+  `;
+  document.head.appendChild(st);
+})();
 
 /* ---------- utilidades ---------- */
 const fmt = s => {
@@ -34,6 +70,85 @@ const updateCount = () => {
   const n = tracks.length;
   countEl.textContent = n + (n === 1 ? ' canción' : ' canciones');
 };
+let toastTimer;
+function toast(msg) {
+  let el = document.getElementById('toast');
+  if (!el) { el = document.createElement('div'); el.id = 'toast'; document.body.appendChild(el); }
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+/* ---------- base de datos (guardar canciones) ---------- */
+const DB_NAME = 'mi-musica-db', STORE = 'songs';
+let dbPromise = null;
+function openDB() {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise((resolve, reject) => {
+    if (!window.indexedDB) { reject(new Error('sin indexedDB')); return; }
+    const req = indexedDB.open(DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      req.result.createObjectStore(STORE, { keyPath: 'id', autoIncrement: true });
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  return dbPromise;
+}
+function tx(mode, fn) {
+  return openDB().then(db => new Promise((resolve, reject) => {
+    const t = db.transaction(STORE, mode);
+    let result;
+    const r = fn(t.objectStore(STORE));
+    if (r) r.onsuccess = () => { result = r.result; };
+    t.oncomplete = () => resolve(result);
+    t.onerror = () => reject(t.error);
+    t.onabort = () => reject(t.error);
+  }));
+}
+const dbPut = rec => tx('readwrite', s => s.put(rec));
+const dbDelete = id => tx('readwrite', s => s.delete(id));
+const dbClear = () => tx('readwrite', s => s.clear());
+const dbAll = () => tx('readonly', s => s.getAll());
+
+let saveWarned = false;
+async function saveTrack(t) {
+  try {
+    const rec = {
+      name: t.name, size: t.size, blob: t.blob,
+      title: t.title, artist: t.artist, album: t.album,
+      cover: t.coverBlob || null
+    };
+    if (t.id != null) rec.id = t.id;
+    t.id = await dbPut(rec);
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  } catch (e) {
+    if (!saveWarned) { saveWarned = true; toast('No se pudo guardar. Quizá falta espacio.'); }
+  }
+}
+async function loadLibrary() {
+  let rows = [];
+  try { rows = await dbAll(); } catch (e) { return; }
+  if (!rows || !rows.length) return;
+  rows.sort((a, b) => a.id - b.id);
+  for (const r of rows) {
+    if (!r.blob) continue;
+    tracks.push({
+      id: r.id, name: r.name, size: r.size, blob: r.blob,
+      url: URL.createObjectURL(r.blob),
+      title: r.title || String(r.name || '').replace(/\.[^.]+$/, ''),
+      artist: r.artist || 'Artista desconocido',
+      album: r.album || '',
+      coverBlob: r.cover || null,
+      cover: r.cover ? URL.createObjectURL(r.cover) : null,
+      theme: null
+    });
+  }
+  updateCount();
+  renderList();
+  if (current === -1 && tracks.length) loadTrack(0, false);
+}
 
 /* ---------- Web Audio ---------- */
 let actx = null, analyser = null, freq = null;
@@ -54,7 +169,7 @@ function initAudio() {
 }
 ['click', 'touchend'].forEach(ev => document.addEventListener(ev, initAudio, { passive: true }));
 
-/* ---------- tema de color según carátula ---------- */
+/* ---------- tema de color ---------- */
 function rgb2hs(r, g, b) {
   r /= 255; g /= 255; b /= 255;
   const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
@@ -123,13 +238,37 @@ function setBackground(t, h, s) {
   requestAnimationFrame(() => requestAnimationFrame(() => layer.classList.add('show')));
   setTimeout(() => olds.forEach(o => o.remove()), 1200);
 }
+function refreshTheme(t) {
+  const token = ++themeToken;
+  if (themeMode !== 'auto') {
+    const p = PALETTES[themeMode];
+    setTheme(p.h, p.s);
+    setBackground(null, p.h, p.s);
+    return;
+  }
+  if (!t) { setTheme(262, 70); setBackground(null, 262, 70); return; }
+  getTheme(t).then(th => {
+    if (token !== themeToken) return;
+    setTheme(th.h, th.s);
+    setBackground(t, th.h, th.s);
+  });
+}
+function markTheme() {
+  document.querySelectorAll('#themes [data-k]').forEach(b => b.classList.toggle('on', b.dataset.k === themeMode));
+}
+function setMode(k) {
+  themeMode = k;
+  try { localStorage.setItem('mm-theme', k); } catch (e) {}
+  markTheme();
+  refreshTheme(tracks[current] || null);
+}
 
 /* ---------- lectura de etiquetas ---------- */
 function readTags(t) {
   return new Promise(resolve => {
     if (!window.jsmediatags) return resolve();
     try {
-      window.jsmediatags.read(t.file, {
+      window.jsmediatags.read(t.blob, {
         onSuccess: tag => {
           const g = (tag && tag.tags) || {};
           if (g.title) t.title = g.title;
@@ -138,7 +277,8 @@ function readTags(t) {
           const p = g.picture;
           if (p && p.data && p.data.length) {
             try {
-              t.cover = URL.createObjectURL(new Blob([new Uint8Array(p.data)], { type: p.format || 'image/jpeg' }));
+              t.coverBlob = new Blob([new Uint8Array(p.data)], { type: p.format || 'image/jpeg' });
+              t.cover = URL.createObjectURL(t.coverBlob);
             } catch (e) {}
           }
           resolve();
@@ -150,9 +290,11 @@ function readTags(t) {
 }
 async function loadTagsFor(items) {
   for (const t of items) {
+    if (!tracks.includes(t)) continue;
     await readTags(t);
     if (tracks[current] === t) updateUI(t);
     scheduleRender();
+    await saveTrack(t);
   }
 }
 
@@ -173,18 +315,12 @@ function updateUI(t) {
   coverEl.src = t.cover || DEFAULT_COVER;
   document.title = t.title + ' · ' + t.artist;
   setMedia(t);
-  const token = ++themeToken;
-  getTheme(t).then(th => {
-    if (token !== themeToken) return;
-    setTheme(th.h, th.s);
-    setBackground(t, th.h, th.s);
-  });
+  refreshTheme(t);
   list.querySelectorAll('.item').forEach(li => li.classList.toggle('active', +li.dataset.i === current));
 }
 function showIdle() {
   coverEl.src = DEFAULT_COVER;
-  setTheme(262, 70);
-  setBackground(null, 262, 70);
+  refreshTheme(null);
 }
 
 let renderTimer;
@@ -210,7 +346,10 @@ function renderList() {
     const a = document.createElement('strong'); a.textContent = t.title;
     const b = document.createElement('span'); b.textContent = t.artist + (t.album ? ' · ' + t.album : '');
     d.append(a, b);
-    li.append(img, d);
+    const del = document.createElement('button');
+    del.className = 'del'; del.type = 'button'; del.textContent = '✕';
+    del.setAttribute('aria-label', 'Quitar canción');
+    li.append(img, d, del);
     frag.appendChild(li);
   });
   list.appendChild(frag);
@@ -229,6 +368,52 @@ function loadTrack(i, play) {
   setSeek(0);
   updateUI(t);
   if (play) { initAudio(); audio.play().catch(() => {}); }
+}
+function resetPlayer() {
+  current = -1;
+  history = [];
+  playedSet.clear();
+  audio.pause();
+  audio.removeAttribute('src');
+  audio.load();
+  titleEl.textContent = 'Nada sonando';
+  artistEl.textContent = 'Elige canciones para empezar';
+  albumEl.textContent = '';
+  document.title = 'Mi Música';
+  curEl.textContent = '0:00';
+  durEl.textContent = '0:00';
+  setSeek(0);
+  setPlayIcon(false);
+  showIdle();
+}
+function removeTrack(i) {
+  const t = tracks[i];
+  if (!t) return;
+  const wasCurrent = i === current, wasPlaying = !audio.paused;
+  if (t.id != null) dbDelete(t.id).catch(() => {});
+  tracks.splice(i, 1);
+  history = [];
+  playedSet.clear();
+  if (!tracks.length) resetPlayer();
+  else if (wasCurrent) loadTrack(Math.min(i, tracks.length - 1), wasPlaying);
+  else { if (i < current) current--; playedSet.add(current); }
+  URL.revokeObjectURL(t.url);
+  if (t.cover) URL.revokeObjectURL(t.cover);
+  updateCount();
+  renderList();
+  toast('Canción quitada');
+}
+async function clearAll() {
+  if (!tracks.length) return;
+  if (!confirm('¿Quitar todas las canciones guardadas en la app? (No se borran de tu celular)')) return;
+  tracks.forEach(t => { URL.revokeObjectURL(t.url); if (t.cover) URL.revokeObjectURL(t.cover); });
+  tracks.length = 0;
+  resetPlayer();
+  updateCount();
+  renderList();
+  closeQueue();
+  try { await dbClear(); } catch (e) {}
+  toast('Biblioteca vaciada');
 }
 function nextIndex() {
   const n = tracks.length;
@@ -334,6 +519,7 @@ list.addEventListener('click', e => {
   if (!li) return;
   initAudio();
   const i = +li.dataset.i;
+  if (e.target.closest('.del')) { removeTrack(i); return; }
   if (i === current) {
     if (audio.paused) audio.play().catch(() => {});
   } else {
@@ -347,17 +533,17 @@ fileInput.addEventListener('change', () => {
   const files = Array.from(fileInput.files || []);
   const added = [];
   for (const f of files) {
-    if (tracks.some(t => t.file.name === f.name && t.file.size === f.size)) continue;
+    if (tracks.some(t => t.name === f.name && t.size === f.size)) continue;
     const t = {
-      file: f, url: URL.createObjectURL(f),
+      id: null, name: f.name, size: f.size, blob: f, url: URL.createObjectURL(f),
       title: f.name.replace(/\.[^.]+$/, ''), artist: 'Artista desconocido',
-      album: '', cover: null, theme: null
+      album: '', cover: null, coverBlob: null, theme: null
     };
     tracks.push(t);
     added.push(t);
   }
   fileInput.value = '';
-  if (!added.length) return;
+  if (!added.length) { toast('Esas canciones ya estaban agregadas'); return; }
   updateCount();
   renderList();
   if (current === -1) loadTrack(tracks.indexOf(added[0]), true);
@@ -422,12 +608,55 @@ function startViz() { if (!raf) raf = requestAnimationFrame(draw); }
 window.addEventListener('resize', () => { sizeCanvas(); startViz(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) startViz(); });
 
+/* ---------- elementos extra (colores y vaciar) ---------- */
+function buildExtras() {
+  const pick = document.querySelector('.pick');
+  const row = document.createElement('div');
+  row.className = 'themes';
+  row.id = 'themes';
+  const auto = document.createElement('button');
+  auto.type = 'button';
+  auto.className = 'theme-auto';
+  auto.dataset.k = 'auto';
+  auto.textContent = 'Auto (carátula)';
+  row.appendChild(auto);
+  Object.keys(PALETTES).forEach(k => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'theme-dot';
+    b.dataset.k = k;
+    b.style.background = PALETTES[k].c;
+    b.setAttribute('aria-label', 'Tema ' + k);
+    row.appendChild(b);
+  });
+  pick.insertAdjacentElement('afterend', row);
+  row.addEventListener('click', e => {
+    const b = e.target.closest('[data-k]');
+    if (b) setMode(b.dataset.k);
+  });
+  markTheme();
+
+  const head = document.querySelector('.sheet-head');
+  const close = $('closeQueue');
+  const wrap = document.createElement('div');
+  wrap.className = 'head-actions';
+  const clr = document.createElement('button');
+  clr.type = 'button';
+  clr.className = 'clear-btn';
+  clr.textContent = 'Vaciar';
+  clr.addEventListener('click', clearAll);
+  head.appendChild(wrap);
+  wrap.append(clr, close);
+}
+
 /* ---------- inicio ---------- */
+buildExtras();
 sizeCanvas();
 updateCount();
 renderList();
 showIdle();
 startViz();
+loadLibrary();
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
