@@ -1,4 +1,4 @@
-const CACHE = 'mi-musica-v2';
+const CACHE = 'mi-musica-v3';
 const LOCAL = ['./', './index.html', './style.css', './app.js', './manifest.json'];
 const CDN = 'https://cdnjs.cloudflare.com/ajax/libs/jsmediatags/3.9.5/jsmediatags.min.js';
 
